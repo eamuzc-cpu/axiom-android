@@ -1,5 +1,6 @@
 package com.phoneuse.service
 
+import com.phoneuse.BuildConfig
 import android.graphics.Rect
 import android.graphics.Region
 import android.graphics.RegionIterator
@@ -227,7 +228,7 @@ class AccessibilityTreeReader(private val service: PhoneUseAccessibilityService)
     }
 
     companion object {
-        const val OWN_PACKAGE = "com.phoneuse"
+        const val OWN_PACKAGE = BuildConfig.APPLICATION_ID
 
         /** A read stops after this many nodes (the model is shown at most a few hundred elements). */
         const val MAX_NODES = 3000

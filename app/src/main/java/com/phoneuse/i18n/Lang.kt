@@ -4,7 +4,8 @@ import android.os.LocaleList
 import java.util.Locale
 
 /**
- * The app's language: English by default, Korean when the device language is Korean.
+ * The app's language: English by default, Korean when the device language is Korean. On a
+ * Spanish phone the agent answers in Spanish ([name], [tag]) and [tr] shows the texts that have a Spanish version.
  *
  * User-facing text is written in place as [tr]("English", "한국어"), so both languages stay next to each other
  * and plain JVM code (routines, nudges, cards) can be localized without a Context. Unit tests run in Korean
@@ -14,20 +15,26 @@ object Lang {
     @Volatile
     var korean: Boolean = isKorean(Locale.getDefault())
 
+    @Volatile
+    var spanish: Boolean = isSpanish(Locale.getDefault())
+
     /** Follows [locales]' first language; called at startup and when the configuration changes. */
     fun update(locales: LocaleList) {
         val locale = locales.takeIf { !it.isEmpty }?.get(0) ?: Locale.getDefault()
         korean = isKorean(locale)
+        spanish = isSpanish(locale)
     }
 
     fun isKorean(locale: Locale): Boolean = locale.language == "ko"
 
+    fun isSpanish(locale: Locale): Boolean = locale.language == "es"
+
     /** The language's English name, for instructions to the model. */
-    val name: String get() = if (korean) "Korean" else "English"
+    val name: String get() = if (korean) "Korean" else if (spanish) "Spanish" else "English"
 
     /** The language tag the model is told to answer in when the user's own words do not settle it. */
-    val tag: String get() = if (korean) "ko" else "en"
+    val tag: String get() = if (korean) "ko" else if (spanish) "es" else "en"
 }
 
-/** [en], or [ko] when the app runs in Korean. */
-fun tr(en: String, ko: String): String = if (Lang.korean) ko else en
+/** [en], or [ko] when the app runs in Korean, or [es] on a Spanish phone (English where it has not been written yet). */
+fun tr(en: String, ko: String, es: String = en): String = if (Lang.korean) ko else if (Lang.spanish) es else en

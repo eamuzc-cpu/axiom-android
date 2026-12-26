@@ -11,6 +11,23 @@ enum class RiskCategory { MONEY, SECURITY, DELETE, SEND, CHANGE }
 data class RiskMatch(val category: RiskCategory, val strong: Boolean)
 
 object RiskGuard {
+    /** Spanish is matched without accents ("contraseña" as "contrasena"). Only these letters: full decomposition would split Hangul. */
+    private fun plain(s: String): String = buildString(s.length) {
+        for (c in s.lowercase()) {
+            append(
+                when (c) {
+                    'á' -> 'a'
+                    'é' -> 'e'
+                    'í' -> 'i'
+                    'ó' -> 'o'
+                    'ú', 'ü' -> 'u'
+                    'ñ' -> 'n'
+                    else -> c
+                },
+            )
+        }
+    }
+
     /**
      * Korean, Japanese and Chinese keywords match as substrings. English phrases must start a word (so "border" is
      * not "order"); those in [wholeEnglish] must also end one, allowing "s"/"ing" ("orders", "ordering", not
@@ -32,6 +49,18 @@ object RiskGuard {
             cjk.any { text.contains(it) } || english.any { it.containsMatchIn(text) }
     }
 
+    /** The final step of a purchase or transfer, always asked. */
+    private val SPANISH_PAYMENT = listOf(
+        "paga ahora", "pago ahora", "confirmar pago", "confirmar el pago", "realizar pago", "realizar el pago", "autorizar pago",
+        "enviar pago", "enviar dinero", "mandar dinero", "girar dinero", "confirmar compra", "finalizar compra", "finalizar la compra",
+        "confirmar pedido", "hacer pedido", "hacer el pedido", "realizar pedido", "realizar el pedido", "confirmar transferencia",
+        "realizar transferencia", "hacer transferencia",
+    )
+    private val SPANISH_LEAVE = listOf(
+        "eliminar cuenta", "eliminar mi cuenta", "eliminar la cuenta", "borrar cuenta", "borrar mi cuenta", "borrar la cuenta",
+        "cerrar cuenta", "cerrar mi cuenta", "desactivar cuenta", "desactivar mi cuenta",
+    )
+
     // Bare "구독"/"subscribe" (a channel subscribe) and bare "충전" (battery/charging screens) are harmless,
     // except in a store or pay app ([paidSubscribe]). "check out" also matches "checkout". "transfer" needs
     // money context ([isMoneyTransfer]): "File transfer" is not a payment.
@@ -45,9 +74,18 @@ object RiskGuard {
             "支付", "付款", "购买", "購買", "下单", "下單", "转账", "轉帳", "汇款", "匯款", "订购", "訂購", "结算", "結算", "結帳",
             "充值", "储值", "儲值", "提现", "提現", "退订", "退訂", "免费试用", "免費試用",
         ),
-        listOf("pay", "buy", "purchase", "check out", "start free trial", "free trial", "subscribe now", "membership"),
+        listOf("pay", "buy", "purchase", "check out", "start free trial", "free trial", "subscribe now", "membership",
+            // Spanish (accents removed, see [plain])
+            "pagar", "comprar", "comprarlo", "transferir", "transferencia", "transfiere", "depositar", "abonar", "donar", "contratar",
+            "recargar saldo", "prueba gratis", "prueba gratuita", "membresia", "agregar tarjeta", "anadir tarjeta", "reservar",
+            "cancelar suscripcion", "anular suscripcion", "suscribirme ahora", "suscribirse ahora", "pedir ahora") + SPANISH_PAYMENT,
         wholeEnglish = listOf("order"),
     )
+    /** "Transferir archivos", "transferir la llamada": nothing is paid. */
+    private val transferNoise = Regex(
+        """(?<![a-z])transfer(?:ir|encia)\s+(?:de\s+)?(?:el\s+|la\s+|los\s+|las\s+)?(?:archivos?|fotos?|datos|llamadas?|contactos?|chats?|musica|videos?|esim)(?![a-z])""",
+    )
+
     private val transferWord = Regex("""(?<![a-z])transfer(?:s|ring)?(?![a-z])""")
     private val transferContext = Regex(
         """account|money|funds?|balance|bank|wire|계좌|잔액|통장|은행|口座|账户|帳戶|账号""",
@@ -67,17 +105,17 @@ object RiskGuard {
     )
     private val paidSubscribe = Keywords(
         listOf("구독", "충전", "신청하기", "チャージ", "購読", "订阅", "訂閱"),
-        listOf("subscribe"),
+        listOf("subscribe", "suscrib", "recargar", "girar", "retirar", "instalar por"),
     )
 
     /** A price: "₩4,900", "$0.99", "4,900원", "1,200円", with an optional "/월". */
-    private const val AMOUNT = """(?:[₩$€¥￥£]\s*[0-9][0-9,.]*|[0-9][0-9,.]*\s*(?:원|₩|\$|€|¥|￥|円|元|usd|krw|eur|jpy))"""
+    private const val AMOUNT = """(?:(?:[₩$€¥￥£]|(?<![a-z])clp)\s*[0-9][0-9,.]*|[0-9][0-9,.]*\s*(?:원|₩|\$|€|¥|￥|円|元|usd|krw|eur|jpy|clp|pesos))"""
     private val amount = Regex(AMOUNT)
     private val priceOnly = Regex("""^\s*""" + AMOUNT + """(?:\s*/\s*\S{1,6})?\s*$""")
 
     /** A bare "확인"/"OK" in text that also names a sum is the confirm button of a payment dialog. */
     private val affirmative = Regex(
-        """(?<![가-힣a-z])(?:확인|동의|예|네|계속|ok|yes|confirm|continue|accept|done|はい|同意|确认|確認|确定|確定)(?![가-힣a-z])""",
+        """(?<![가-힣a-záéíóúñ])(?:확인|동의|예|네|계속|ok|yes|confirm|continue|accept|done|はい|同意|确认|確認|确定|確定|sí|aceptar|confirmar|continuar)(?![가-힣a-záéíóúñ])""",
     )
 
     private val security = Keywords(
@@ -86,18 +124,22 @@ object RiskGuard {
             "パスワード", "ログイン", "ログアウト", "サインイン", "サインアウト", "認証", "退会", "暗証番号", "デバイス管理",
             "密码", "密碼", "登录", "登入", "登出", "注销", "註銷", "验证", "驗證", "设备管理", "裝置管理",
         ),
-        listOf("password", "sign in", "log in", "sign out", "log out", "device admin"),
+        listOf(
+            "password", "sign in", "log in", "sign out", "log out", "device admin",
+            "contrasena", "clave", "iniciar sesion", "inicia sesion", "cerrar sesion", "autenticar", "autenticacion", "verificar identidad",
+            "codigo de verificacion", "administrador de dispositivo", "administrador del dispositivo", "administracion del dispositivo",
+        ) + SPANISH_LEAVE,
     )
-    private val securityNoise = Regex("""인증\s*샷|정품\s*인증""")
+    private val securityNoise = Regex("""인증\s*샷|정품\s*인증|(?<![a-z])(?:palabras?|puntos?)\s+claves?""")
 
     /** "허용"/"권한" words: security only in system surfaces ([grantPackage]) or when granting account/app access. */
     private val grant = Keywords(
         listOf("허용", "권한", "許可", "権限", "允许", "允許", "权限", "權限"),
-        listOf("allow", "permission"),
+        listOf("allow", "permission", "permitir", "permiso", "autorizar", "conceder"),
     )
     private val accessGrant = Keywords(
         listOf("접근", "액세스", "엑세스", "アクセス", "访问", "訪問", "存取"),
-        listOf("access", "grant"),
+        listOf("access", "grant", "acceso", "acceder", "otorgar", "control total"),
     )
 
     /** Declining a grant ("허용 안함", "Don't allow") hands nothing over, so it is never a security step. */
@@ -107,13 +149,13 @@ object RiskGuard {
             "許可しない", "許可しません", "拒否", "今はしない",
             "不允许", "不允許", "拒绝", "拒絕", "禁止", "暂不", "暫不",
         ),
-        listOf("don't allow", "don’t allow", "do not allow", "deny", "not now"),
+        listOf("don't allow", "don’t allow", "do not allow", "deny", "not now", "no permitir", "no autorizar", "denegar", "rechazar", "ahora no"),
     )
 
     /** Turning off or activating a protection in a system surface ([grantPackage], the Play Store). */
     private val protectionSwitch = Keywords(
         listOf("활성화", "사용 중지", "사용중지", "끄기", "有効にする", "無効にする", "オフにする", "激活", "停用", "关闭", "關閉"),
-        listOf("activate", "turn off", "disable"),
+        listOf("activate", "turn off", "disable", "desactivar", "inhabilitar", "deshabilitar", "activar app de admin", "activar aplicacion de admin", "activar esta app de admin"),
     )
 
     private val delete = Keywords(
@@ -125,6 +167,8 @@ object RiskGuard {
         listOf(
             "delete", "remove", "erase", "uninstall", "clear", "move to trash", "move to bin", "send to trash",
             "empty trash", "empty bin", "format sd", "format card", "format storage", "format usb", "wipe", "discard",
+            "eliminar", "eliminalo", "borrar", "borralo", "suprimir", "quitar", "vaciar", "desinstalar", "descartar", "restablecer", "formatear", "limpiar",
+            "mover a la papelera", "enviar a la papelera",
         ),
         exactEnglish = listOf("reset"),
     )
@@ -132,18 +176,18 @@ object RiskGuard {
     /** Clearing what is typed in a search or input field ("검색어 지우기", "Clear search") deletes nothing. */
     private val inputField = Keywords(
         listOf("검색", "입력", "検索", "入力", "搜索", "搜尋", "输入", "輸入"),
-        listOf("search", "text", "query"),
+        listOf("search", "text", "query", "busqueda", "buscar", "consulta", "campo"),
     )
     private val fieldClear = Keywords(
         listOf("지우기", "삭제", "지움", "消去", "清除", "清空"),
-        listOf("clear"),
+        listOf("clear", "borrar", "limpiar", "eliminar"),
     )
     private val history = Keywords(
         listOf(
             "기록", "내역", "모두", "전체", "메시지", "대화", "문자",
             "履歴", "すべて", "全て", "メッセージ", "记录", "記錄", "全部", "所有", "消息", "訊息", "短信",
         ),
-        listOf("history", "all", "message", "messages", "everything"),
+        listOf("history", "all", "message", "messages", "everything", "historial", "tod", "mensaje", "conversacion", "recientes"),
     )
 
     // "공유"/"share" opens a share sheet and "답장"/"reply" a composer; the actual send is confirmed there.
@@ -154,11 +198,11 @@ object RiskGuard {
             "送信", "投稿", "提出", "公開",
             "发送", "發送", "傳送", "送出", "发布", "發布", "發佈", "发表", "發表", "提交", "发帖",
         ),
-        listOf("send", "submit", "publish"),
-        exactEnglish = listOf("post"),
+        listOf("send", "submit", "publish", "enviar", "mandar", "publicar", "postear"),
+        exactEnglish = listOf("post", "envia"),
     )
-    private val boardWords = Regex("""게시판|게시물|게시글|(?<![a-z])post[\s\-_]*(?:office|box|code|al)(?![a-z])""")
-    private val shareLabel = Regex("""^\s*(?:공유|공유\s*하기|share|share now|共有|分享|分享到)\s*$""")
+    private val boardWords = Regex("""게시판|게시물|게시글|(?<![a-z])post[\s\-_]*(?:office|box|code|al)(?![a-z])|(?<![a-z])senderos?(?![a-z])""")
+    private val shareLabel = Regex("""^\s*(?:공유|공유\s*하기|share|share now|共有|分享|分享到|compartir|compartir ahora)\s*$""")
     private val exportWord = Regex("""\bexport\b""")
 
     // The high-precision part of each list ([RiskMatch.strong]): these always ask, whatever the AI judge says.
@@ -168,7 +212,7 @@ object RiskGuard {
             "購入", "支払", "決済", "送金", "振込", "振り込み", "課金",
             "支付", "付款", "购买", "購買", "下单", "下單", "转账", "轉帳", "汇款", "匯款",
         ),
-        listOf("pay", "purchase", "buy"),
+        listOf("pay", "purchase", "buy", "pagar", "comprar", "comprarlo", "transferir", "transfiere") + SPANISH_PAYMENT,
     )
     private val strongSecurity = Keywords(
         listOf(
@@ -176,13 +220,14 @@ object RiskGuard {
             "パスワード", "退会", "暗証番号", "デバイス管理",
             "密码", "密碼", "注销", "註銷", "设备管理", "裝置管理",
         ),
-        listOf("password", "device admin"),
+        listOf("password", "device admin", "contrasena", "administrador de dispositivo", "administrador del dispositivo") + SPANISH_LEAVE,
     )
     private val strongDelete = Keywords(
         listOf("삭제", "영구", "削除", "删除", "刪除", "卸载", "卸載", "恢复出厂", "恢復原廠", "휴지통 비우기", "휴지통비우기"),
         listOf(
             "delete", "uninstall", "format sd", "format card", "format storage", "format usb",
             "empty trash", "empty bin", "permanently", "wipe",
+            "eliminar", "eliminalo", "borrar", "borralo", "desinstalar", "vaciar papelera", "vaciar la papelera", "formatear", "permanentemente", "definitivamente",
         ),
     )
 
@@ -201,14 +246,16 @@ object RiskGuard {
         listOf(
             "permanent", "empty trash", "empty bin", "uninstall", "format", "wipe", "factory", "delete all", "remove all",
             "clear all", "erase all", "delete everything", "select all", "delete account", "packageinstaller",
-        ),
+            "definitiv", "vaciar", "desinstalar", "restablecer", "de fabrica", "eliminar tod", "borrar tod", "limpiar tod",
+            "seleccionar tod",
+        ) + SPANISH_LEAVE,
         exactEnglish = listOf("reset"),
     )
 
     /** Whether any of [texts] names a deletion that is permanent or takes many items ([irreversibleDelete]). */
     fun irreversible(vararg texts: String?): Boolean =
-        texts.any { t -> t != null && irreversibleDelete.matches(t.lowercase()) }
-    private val strongSend = Keywords(listOf("전송", "보내기", "送信", "发送", "發送", "傳送"), listOf("send"))
+        texts.any { t -> t != null && irreversibleDelete.matches(plain(t)) }
+    private val strongSend = Keywords(listOf("전송", "보내기", "送信", "发送", "發送", "傳送"), listOf("send", "enviar", "mandar"))
 
     private val permissionControllers = setOf(
         "com.google.android.permissioncontroller",
@@ -234,6 +281,29 @@ object RiskGuard {
         "com.wooribank.smart.npib", // Woori
         "com.kebhana.hanapush", // Hana
         "com.nh.smart.banking", // NH
+        // Chile (ids checked on Google Play, 2026-12-26)
+        "net.veritran.becl.prod", // BancoEstado
+        "cl.bancoestado.cirrus.prod", // Rutpay
+        "cl.bancochile.mi_banco", // Banco de Chile
+        "cl.bancochile.mi_edwards", // Banco Edwards
+        "cl.santander.smartphone", // Santander
+        "cl.bci.app.personas", // Bci
+        "cl.bci.sismo.mach", // MACH
+        "cl.scotiabank.go", // Scotiabank
+        "com.konylabs.itaumobilebank", // Itaú (compared in lower case)
+        "cl.itau.itu", // itu
+        "cl.android", // Banco Falabella
+        "cl.bancoripley.appbanco", // Banco Ripley
+        "cl.bice.apppersonas", // BICE
+        "cl.bconsorcio.bmoderno", // Banco Consorcio
+        "com.coopeuchapp", // Coopeuch
+        "cl.coopeuchdale", // Dale Coopeuch
+        "cl.tapp", // Tapp
+        "com.krealo.tenpo", // Tenpo
+        "com.mercadopago.wallet", // Mercado Pago
+        "air.prexchile", // Prex (compared in lower case)
+        "cl.transbank.onepay", // Onepay
+        "cl.copec.pagoclick", // Copec (compared in lower case)
     )
 
     /** Social apps where a bare "공유"/"Share" is the final post button, not a share-sheet opener. */
@@ -266,16 +336,17 @@ object RiskGuard {
     fun match(label: String?, packageName: String?, allowFieldClear: Boolean = true): RiskMatch? {
         val pkg = packageName?.lowercase()
         if (pkg?.contains("packageinstaller") == true) return RiskMatch(RiskCategory.SECURITY, true)
-        val text = label?.lowercase() ?: return null
+        val spoken = label?.lowercase() ?: return null
+        val text = plain(spoken)
         val pay = pkg in payPackages
-        val moneyText = text.replace(purchaseInfo, " ").replace(orderNoise, " ")
+        val moneyText = text.replace(purchaseInfo, " ").replace(transferNoise, " ").replace(orderNoise, " ")
         val protection = pkg != null && (grantPackage(pkg) || pkg == "com.android.vending")
         val sendText = text.replace("내보내기", " ").replace(exportWord, " ").replace(boardWords, " ")
         val securityText = text.replace(securityNoise, " ")
         return when {
             money.matches(moneyText) || isMoneyTransfer(moneyText, pay) -> RiskMatch(RiskCategory.MONEY, pay || strongMoney.matches(moneyText))
             priceOnly.matches(text) -> RiskMatch(RiskCategory.MONEY, true)
-            amount.containsMatchIn(text) && affirmative.containsMatchIn(text) -> RiskMatch(RiskCategory.MONEY, true)
+            amount.containsMatchIn(text) && affirmative.containsMatchIn(spoken) -> RiskMatch(RiskCategory.MONEY, true)
             pay && paidSubscribe.matches(text) -> RiskMatch(RiskCategory.MONEY, true)
             security.matches(securityText) -> RiskMatch(RiskCategory.SECURITY, strongSecurity.matches(securityText))
             grant.matches(text) && !refuseGrant.matches(text) &&

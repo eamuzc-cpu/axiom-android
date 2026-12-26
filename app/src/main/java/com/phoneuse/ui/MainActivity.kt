@@ -604,7 +604,6 @@ private fun AppRoot(
                 onOpenMemory = { openMemory(Screen.CHAT) },
                 layout = layout,
                 paneState = chatPaneState,
-                onOpenDigest = { openDigest(Screen.CHAT) },
             )
         }
     }

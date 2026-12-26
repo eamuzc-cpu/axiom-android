@@ -28,7 +28,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,21 +49,20 @@ import com.phoneuse.ui.theme.SendCircle
 import com.phoneuse.ui.theme.StopCircle
 import com.phoneuse.ui.theme.pu
 import com.phoneuse.ui.voice.VoiceBar
-import com.phoneuse.ui.voice.rememberDraftVoiceInput
+import com.phoneuse.ui.voice.VoiceInput
 
 /**
  * The pill-shaped input from the boards: the + attach button (× while the attach sheet is open), multi-line
  * text, 🎤, and a 44dp round send button that becomes ■ stop while the agent runs. Typing while it runs steers
  * it (the small arrow sends the text). [hasAttachments] lets a message without text be sent.
  * 🎤 listens in place. The pill turns into [VoiceBar] (waveform, live words, × and ✓) and returns the
- * recognised segment to the editable draft.
+ * recognised segment to the editable draft. [voice] is shared with the orb.
  */
 @Composable
 fun Composer(
-    conversationId: Long?,
+    voice: VoiceInput,
     value: TextFieldValue,
     onValueChange: (TextFieldValue) -> Unit,
-    onAppendSpeech: (String) -> Unit,
     placeholder: String,
     running: Boolean,
     showMic: Boolean,
@@ -77,9 +75,6 @@ fun Composer(
     hasAttachments: Boolean = false,
 ) {
     val c = pu
-    val voice = key(conversationId) {
-        rememberDraftVoiceInput(onAppendSpeech, enabled = showMic)
-    }
     val listening = voice.state.active
     // A confirmation hides the mic. Keep the words that were already visible.
     LaunchedEffect(voice, showMic) { if (!showMic) voice.interrupt() }

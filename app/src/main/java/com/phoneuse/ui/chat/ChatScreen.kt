@@ -2,6 +2,14 @@ package com.phoneuse.ui.chat
 
 import com.phoneuse.i18n.tr
 import android.widget.Toast
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.runtime.key
+import com.phoneuse.app.ReadAloud
+import com.phoneuse.ui.orb.AxiomOrb
+import com.phoneuse.ui.orb.orbLabel
+import com.phoneuse.ui.orb.orbPhase
+import com.phoneuse.ui.voice.rememberDraftVoiceInput
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -36,7 +44,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -48,7 +55,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,16 +64,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.withFrameNanos
 import com.phoneuse.chat.MessageRole
 import kotlinx.coroutines.launch
-import java.time.ZonedDateTime
 import com.phoneuse.app.ChatCard
-import com.phoneuse.chat.Attachment
 import com.phoneuse.files.AttachmentStore
-import com.phoneuse.phone.NotificationStore
-import com.phoneuse.proactive.ProactiveSystem
-import com.phoneuse.today.TodayLoader
-import com.phoneuse.today.TodaySummary
-import com.phoneuse.today.TodayTile
-import com.phoneuse.ui.home.runNudgeAction
 import com.phoneuse.ui.theme.FastTag
 import com.phoneuse.ui.theme.IconBtn
 import com.phoneuse.ui.theme.PuIcons
@@ -86,7 +84,7 @@ enum class ChatPaneLayout {
 }
 
 /**
- * The chat screen: top bar (☰, model chip, 새 대화), the home screen or the conversation,
+ * The chat screen: top bar (☰, model chip, 새 대화), AXIOM's orb with the conversation under it,
  * a question card when the agent asks, and the composer. Lays itself out above the keyboard.
  * The composer draft ([input]) is owned by the caller so it survives moving between layouts (fold/unfold).
  */
@@ -110,8 +108,6 @@ fun ChatScreen(
     onRestoreMemory: (com.phoneuse.chat.ForgottenMemory) -> Unit = {},
     onOpenMemory: () -> Unit = {},
     layout: ChatPaneLayout = ChatPaneLayout.NORMAL,
-    /** Board Digest, from the home notification tile. */
-    onOpenDigest: () -> Unit = {},
     /** Scroll position and attach sheet; held by the caller so they survive flex mode, where no chat is drawn. */
     paneState: ChatPaneState = remember { ChatPaneState() },
 ) {
@@ -141,6 +137,10 @@ fun ChatScreen(
     }
 
     val home = current == null && messages.isEmpty()
+    // One voice input for the orb and the composer's mic.
+    val voice = key(current) { rememberDraftVoiceInput(onAppendSpeech, enabled = card !is ChatCard.Confirm) }
+    val speaking by ReadAloud.speaking.collectAsState()
+    val phase = orbPhase(voice.state.phase, confirming = card != null && !voice.state.active, speaking = speaking, running = runningHere)
     val listState = paneState.listState(current)
     // Newest content is item 0 of the reversed list. The list keeps its position by item key, so a new
     // message would land below the screen: follow new messages and the start/end of a live answer.
@@ -181,68 +181,45 @@ fun ChatScreen(
             TopBar(model, fast, showMenuButton, onMenu, onModelChip, onNewChat = { vm.newChat() })
         }
 
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (home) {
-                val notifications = remember { NotificationStore.get(context) }
-                val notificationVersion by notifications.changes.collectAsState()
-                // Board Main "오늘 챙길 것": read again whenever a notification arrives or the home is shown.
-                // A burst of notifications reads once: each arrival restarts this, and only the first read is
-                // immediate (the loader queries SMS, the calendar and the notification store).
-                val tilesLoaded = remember { booleanArrayOf(false) }
-                val tiles by produceState(emptyList<TodayTile>(), notificationVersion) {
-                    if (tilesLoaded[0]) kotlinx.coroutines.delay(TILES_DEBOUNCE_MS)
-                    tilesLoaded[0] = true
-                    value = try {
-                        val now = ZonedDateTime.now()
-                        TodaySummary.build(now, TodayLoader.load(context, now))
-                    } catch (e: Exception) {
-                        emptyList()
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            // The orb has the whole hub; once there is a conversation it moves up and the messages take the room.
+            val orbHeight by animateDpAsState(if (home) maxHeight else minOf(maxHeight / 3, CHAT_ORB), label = "orb")
+            Column(Modifier.fillMaxSize()) {
+                if (!progress) {
+                    Box(Modifier.fillMaxWidth().height(orbHeight)) {
+                        AxiomOrb(
+                            phase, model, level = { voice.state.level },
+                            onTap = {
+                                when {
+                                    card is ChatCard.Confirm -> Unit
+                                    speaking -> ReadAloud.stop()
+                                    else -> voice.toggle()
+                                }
+                            },
+                            Modifier.fillMaxSize(),
+                        )
+                        if (home) {
+                            Text(orbLabel(phase), Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp), fontSize = 14.sp, color = c.textSub)
+                        }
                     }
                 }
-                val proactive = remember { ProactiveSystem.get(context) }
-                val nudgeLog by proactive.log.entries.collectAsState()
-                HomeContent(
-                    latest = conversations.firstOrNull(),
-                    onQuickAction = { qa ->
-                        onInput(TextFieldValue(qa.prompt, TextRange(qa.prompt.length)))
-                        focusRequest++
-                    },
-                    onContinue = { vm.select(it) },
-                    modifier = Modifier.fillMaxSize(),
-                    tiles = tiles,
-                    tileActions = TodayTileActions(
-                        onParcel = {
-                            onInput(TextFieldValue(TodaySummary.PARCEL_PROMPT, TextRange(TodaySummary.PARCEL_PROMPT.length)))
-                            focusRequest++
+                if (!home) {
+                    MessageList(
+                        if (progress) FoldLayoutPolicy.latestExchange(messages) else messages,
+                        live, streaming, liveSteps, listState, Modifier.weight(1f).fillMaxWidth(),
+                        liveSearches = liveSearches,
+                        memoryIds = memoryIds,
+                        onForgetMemory = onForgetMemory,
+                        memoryTexts = memoryTexts,
+                        onRestoreMemory = onRestoreMemory,
+                        onOpenMemory = onOpenMemory,
+                        paneCardKey = if (layout == ChatPaneLayout.BESIDE_RESULT) FoldLayoutPolicy.resultCard(messages)?.key else null,
+                        // A card button that needs the agent sends its text as the next message here.
+                        onCardPrompt = { text ->
+                            if (!vm.sendCardPrompt(text)) Toast.makeText(context, tr("You can do that when the current task finishes", "지금 작업이 끝나면 할 수 있어요"), Toast.LENGTH_SHORT).show()
                         },
-                        onDigest = onOpenDigest,
-                        // The event by its time only (its title may come from someone else's invitation).
-                        onEvent = { item ->
-                            if (!vm.startCardPrompt(tr("Show my ${item.time} event today as a card", "오늘 ${item.time} 일정 카드로 보여줘"))) {
-                                Toast.makeText(context, tr("You can do that when the current task finishes", "지금 작업이 끝나면 할 수 있어요"), Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                    ),
-                    nudgeLog = nudgeLog,
-                    onNudgeAction = { sent, action -> runNudgeAction(context, sent.dedupeKey, action) { vm.startCardPrompt(it) } },
-                    onNudgeClose = { proactive.ignored(it.dedupeKey) },
-                )
-            } else {
-                MessageList(
-                    if (progress) FoldLayoutPolicy.latestExchange(messages) else messages,
-                    live, streaming, liveSteps, listState, Modifier.fillMaxSize(),
-                    liveSearches = liveSearches,
-                    memoryIds = memoryIds,
-                    onForgetMemory = onForgetMemory,
-                    memoryTexts = memoryTexts,
-                    onRestoreMemory = onRestoreMemory,
-                    onOpenMemory = onOpenMemory,
-                    paneCardKey = if (layout == ChatPaneLayout.BESIDE_RESULT) FoldLayoutPolicy.resultCard(messages)?.key else null,
-                    // A card button that needs the agent sends its text as the next message here.
-                    onCardPrompt = { text ->
-                        if (!vm.sendCardPrompt(text)) Toast.makeText(context, tr("You can do that when the current task finishes", "지금 작업이 끝나면 할 수 있어요"), Toast.LENGTH_SHORT).show()
-                    },
-                )
+                    )
+                }
             }
         }
 
@@ -284,18 +261,17 @@ fun ChatScreen(
                 AttachSheet(attach)
             }
             Composer(
-                conversationId = current,
+                voice = voice,
                 value = input,
                 onValueChange = onInput,
-                onAppendSpeech = onAppendSpeech,
                 placeholder = when {
                     card is ChatCard.Confirm -> tr("Say here if you want it different", "다르게 하려면 여기에 말해요")
                     card is ChatCard.Ask -> tr("You can type another answer", "다른 답을 써도 돼요")
                     progress && runningHere -> tr("Instruct differently", "다르게 지시")
-                    runningHere -> tr("You can instruct while I work", "작업 중에도 지시할 수 있어요")
+                    runningHere -> tr("You can instruct while I work", "작업 중에도 지시할 수 있어요", "Puedes corregirme mientras trabajo")
                     attachOpen || pending.isNotEmpty() -> tr("Ask with the photo", "사진과 함께 물어보기")
-                    home -> tr("Ask me anything", "무엇이든 말해 주세요")
-                    else -> tr("Message or task", "메시지 또는 할 일")
+                    home -> tr("Ask me anything", "무엇이든 말해 주세요", "Pídeme lo que quieras")
+                    else -> tr("Message or task", "메시지 또는 할 일", "Mensaje o tarea")
                 },
                 // Stop and steering belong to the run shown here; another conversation's run has the banner.
                 running = runningHere,
@@ -419,5 +395,5 @@ private suspend fun revealNewestStart(state: LazyListState) {
     state.scrollToItem(0, item.size - viewport)
 }
 
-/** Notifications arriving within this of each other re-read the home tiles once. */
-private const val TILES_DEBOUNCE_MS = 2_000L
+/** The orb's height above a conversation (less on a short screen or with the keyboard open). */
+private val CHAT_ORB = 168.dp

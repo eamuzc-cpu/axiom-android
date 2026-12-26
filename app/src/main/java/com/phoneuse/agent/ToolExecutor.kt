@@ -1364,7 +1364,7 @@ class ToolExecutor(
         private const val LABEL_PREVIEW_CHARS = 120
         /** A field named as a password or PIN; "암호화폐" (crypto) is not one. */
         private val PASSWORD_FIELD = Regex(
-            """비밀\s*번호|암호(?!화)|패스워드|(?<![a-z])(password|passcode|passwd|pwd|pin)(?![a-z])""",
+            """비밀\s*번호|암호(?!화)|패스워드|contrase[ñn]a|(?<!palabra )(?<!palabras )(?<![a-z])claves?(?![a-z])|(?<![a-z])(password|passcode|passwd|pwd|pin)(?![a-z])""",
         )
         private val SPOT_KEYS = listOf("index", "x", "y", "x1", "y1")
         private const val UNSEEN = "you have not seen the screen yet, so element numbers and positions are guesses; choose on the screen below."
@@ -1446,12 +1446,12 @@ class ToolExecutor(
             "전부", "모두", "모든", "싹 ", "싹다", "다 지", "다 삭제", "다 없애", "다 제거", "다 빼", "다지워", "다삭제",
             "全部", "すべて", "全て", "所有",
         )
-        private val BULK_WORDS_EN = Regex("""(?<![a-z])(?:all|every|everything|each)(?![a-z])""")
+        private val BULK_WORDS_EN = Regex("""(?<![a-z])(?:all|every|everything|each|todos|todas|toda|cada|(?:borr|elimin|quit|vaci)[a-z]*\s+todo)(?![a-z])""")
 
         private val SENSITIVE_FIELD = Regex(
-            """카드\s*번호|주민\s*(등록)?\s*번호|보안\s*코드|외국인\s*등록\s*번호|(?<![a-z])(cvc|cvv|card[\s_-]*(number|no)|security[\s_-]*code|ssn)(?![a-z])""",
+            """카드\s*번호|주민\s*(등록)?\s*번호|보안\s*코드|외국인\s*등록\s*번호|n[uú]mero\s*(de\s*)?(la\s*)?tarjeta|c[oó]digo\s*de\s*seguridad|(?<![a-z])(cvc|cvv|card[\s_-]*(number|no)|security[\s_-]*code|ssn)(?![a-z])""",
         )
-        private val SEARCH_MARKERS = listOf("검색", "찾기", "search", "query", "url_bar", "location_bar", "omnibox")
+        private val SEARCH_MARKERS = listOf("검색", "찾기", "buscar", "búsqueda", "search", "query", "url_bar", "location_bar", "omnibox")
         private const val MAX_WAIT_MS = 5000
         private const val DEFAULT_SWIPE_MS = 300
 
@@ -1459,6 +1459,7 @@ class ToolExecutor(
         private const val TAP_SLOP_PX = 24.0
         private val GENERIC_AFFIRMATIVES = listOf(
             "확인", "예", "네", "계속", "동의", "허용", "OK", "Yes", "Continue", "Confirm", "Done", "Accept", "Allow",
+            "Aceptar", "Sí", "Si", "Continuar", "Confirmar", "Listo", "Permitir", "De acuerdo",
         )
         private const val INTERRUPTED = "the user used voice input, so the screen may have changed and element numbers are stale."
         private val DIRECTIONS = setOf("up", "down", "left", "right")
